@@ -224,7 +224,10 @@ def notify_forening_bekraftad(b, objekt, inst):
             hamtning += " Ni har bett om hjälp, så någon från Skånebutiken möter er."
         kodtext = f"Kod till dörren: {kod}" if kod else ""
     else:
-        hamtning = f"Hämtas och lämnas på {adress}."
+        hamtning = (
+            f"Ni hämtar och lämnar på {adress}, i stort sett när det passar er. "
+            "Vi har bemanning varje torsdag kl. 10-17, men ni kommer in själva med koden även andra tider."
+        )
         kodtext = f"Kod till dörren: {kod}" if kod else ""
     body = (
         "Er bokning är godkänd.\n\n"
