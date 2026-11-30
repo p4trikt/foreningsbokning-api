@@ -130,7 +130,7 @@ ALTER TABLE {DB_SCHEMA}.bokningar ADD COLUMN IF NOT EXISTS tillval TEXT NOT NULL
 CREATE INDEX IF NOT EXISTS bokningar_objekt_datum ON {DB_SCHEMA}.bokningar (objekt_id, start_datum, slut_datum);
 """
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 
 _TEXT_BIL = ("Hämtas och lämnas på Ängdalavägen 11i i Hässleholm, när det passar er, "
              "även kväll och natt. Nycklarna hämtas i och hängs tillbaka i nyckelskåpet. "
@@ -148,12 +148,12 @@ _HJALP = [{"nyckel": "hjalp", "typ": "ja_nej",
 
 # (namn, typ, grupp, antal, valj_antal, max_per_bokning, enhet, max_dagar, info, tillval)
 SEED_OBJEKT = [
-    ("Volvo (Gul) – Diesel", "bil", "Bilar", 1, 0, 1, "dag", 7, _TEXT_BIL, []),
-    ("Volvo (Rosa) – Bensin", "bil", "Bilar", 1, 0, 1, "dag", 7, _TEXT_BIL, []),
-    ("Multivan", "bil", "Bilar", 1, 0, 1, "dag", 7, _TEXT_BIL, []),
-    ("Släp", "slap", "Släp", 1, 0, 1, "dag", 7, _TEXT_SAK, []),
-    ("Popcornmaskin", "popcornmaskin", "Utrustning", 2, 0, 1, "dag", 7, _TEXT_SAK, []),
-    ("Elefantdräkt", "elefantdrakt", "Utrustning", 2, 0, 1, "dag", 7, _TEXT_SAK, []),
+    ("Volvo (Gul) – Diesel", "bil", "Fordon", 1, 0, 1, "dag", 7, _TEXT_BIL, []),
+    ("Volvo (Rosa) – Bensin", "bil", "Fordon", 1, 0, 1, "dag", 7, _TEXT_BIL, []),
+    ("Multivan", "bil", "Fordon", 1, 0, 1, "dag", 7, _TEXT_BIL, []),
+    ("Släp", "slap", "Fordon", 1, 0, 1, "dag", 7, _TEXT_SAK, []),
+    ("Popcornmaskin", "popcornmaskin", "Popcornmaskin och elefant", 2, 0, 1, "dag", 7, _TEXT_SAK, []),
+    ("Elefantdräkt", "elefantdrakt", "Popcornmaskin och elefant", 2, 0, 1, "dag", 7, _TEXT_SAK, []),
     ("Högtalare med mikrofon", "hogtalare", "Ljud och bild", 2, 1, 2, "dag", 7,
      "Trådlösa högtalare, till exempel för tal på torg. Välj 1 eller 2 mikrofoner per högtalare. " + _TEXT_SAK, _MIK),
     ("Trådlösa headset", "headset", "Ljud och bild", 4, 1, 4, "dag", 7, _TEXT_SAK, []),
@@ -290,6 +290,10 @@ def init_db():
                 "DELETE FROM objekt WHERE typ IN ('solstolar', 'cornhole', 'beachvolley', 'beachmal') "
                 "AND NOT EXISTS (SELECT 1 FROM bokningar b WHERE b.objekt_id = objekt.id)"
             )
+        if version < "6":
+            # Nya grupper (beslut 2026-12-01): Fordon, Popcornmaskin och elefant, Ljud och bild, Skånebutiken.
+            conn.execute("UPDATE objekt SET grupp = 'Fordon' WHERE typ IN ('bil', 'slap')")
+            conn.execute("UPDATE objekt SET grupp = 'Popcornmaskin och elefant' WHERE typ IN ('popcornmaskin', 'elefantdrakt')")
         if version < SCHEMA_VERSION:
             conn.execute(
                 "INSERT INTO meta (nyckel, varde) VALUES ('schema_version', ?) "
