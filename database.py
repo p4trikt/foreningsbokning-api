@@ -130,7 +130,7 @@ ALTER TABLE {DB_SCHEMA}.bokningar ADD COLUMN IF NOT EXISTS tillval TEXT NOT NULL
 CREATE INDEX IF NOT EXISTS bokningar_objekt_datum ON {DB_SCHEMA}.bokningar (objekt_id, start_datum, slut_datum);
 """
 
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 
 _TEXT_BIL = ("Hämtas och lämnas på Ängdalavägen 11i i Hässleholm, när det passar er, "
              "även kväll och natt. Nycklarna hämtas i och hängs tillbaka i nyckelskåpet. "
@@ -158,8 +158,6 @@ SEED_OBJEKT = [
      "Trådlösa högtalare, till exempel för tal på torg. Välj 1 eller 2 mikrofoner per högtalare. " + _TEXT_SAK, _MIK),
     ("Trådlösa headset", "headset", "Ljud och bild", 4, 1, 4, "dag", 7, _TEXT_SAK, []),
     ("Videohörna", "video", "Ljud och bild", 1, 0, 1, "timme", 1, _TEXT_VIDEO, _HJALP),
-    ("Beachvolleybollar", "beachvolley", "Ungsvenskarna", 15, 1, 15, "dag", 7, _TEXT_SAK, []),
-    ("Beachfotbollsmål", "beachmal", "Ungsvenskarna", 2, 1, 2, "dag", 7, _TEXT_SAK, []),
     ("Skånebutiken", "skanebutiken", "Skånebutiken", 1, 0, 1, "dag", 2, _TEXT_SAK, []),
 ]
 
@@ -282,6 +280,9 @@ def init_db():
             # Solstolar och Cornhole lånas inte ut (beslut 2026-11-30). Döljs, så att
             # eventuella gamla bokningar finns kvar.
             conn.execute("UPDATE objekt SET aktiv = 0 WHERE typ IN ('solstolar', 'cornhole')")
+        if version < "4":
+            # Beachvolleybollar och Beachfotbollsmål tas bort från utlåningen (beslut 2026-11-30).
+            conn.execute("UPDATE objekt SET aktiv = 0 WHERE typ IN ('beachvolley', 'beachmal')")
         if version < SCHEMA_VERSION:
             conn.execute(
                 "INSERT INTO meta (nyckel, varde) VALUES ('schema_version', ?) "
