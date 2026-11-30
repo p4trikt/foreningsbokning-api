@@ -89,54 +89,128 @@ def send_email(to_email: str, subject: str, body: str) -> bool:
         return False
 
 
-def notify_admin_ny_bokning(objekt_namn, forening_namn, start_datum, slut_datum, booking_id):
+MANADER = ["januari", "februari", "mars", "april", "maj", "juni", "juli",
+           "augusti", "september", "oktober", "november", "december"]
+
+
+def _datum(s):
+    try:
+        y, m, d = (int(x) for x in s.split("-"))
+        return f"{d} {MANADER[m - 1]} {y}"
+    except (ValueError, AttributeError, IndexError):
+        return s or ""
+
+
+def _vad(b):
+    """T.ex. '2 st Trådlösa headset'."""
+    namn = b.get("objekt_namn") or "Bokning"
+    return f"{b['antal']} st {namn}" if (b.get("antal") or 1) > 1 else namn
+
+
+def _nar(b):
+    if b.get("enhet") == "timme":
+        return f"{_datum(b['start_datum'])} kl. {b.get('start_tid')}–{b.get('slut_tid')}"
+    if b["start_datum"] == b["slut_datum"]:
+        text = _datum(b["start_datum"])
+    else:
+        text = f"{_datum(b['start_datum'])} till {_datum(b['slut_datum'])}"
+    if b.get("start_tid") or b.get("slut_tid"):
+        text += f" (hämtas ca {b.get('start_tid') or '–'}, lämnas ca {b.get('slut_tid') or '–'})"
+    return text
+
+
+def _tillval_text(b, objekt):
+    rader = []
+    for t in objekt.get("tillval") or []:
+        v = (b.get("tillval") or {}).get(t.get("nyckel"))
+        if t.get("typ") == "val" and v:
+            rader.append(f"{t.get('etikett')}: {v}")
+        elif t.get("typ") == "ja_nej" and v:
+            rader.append(t.get("etikett"))
+    return "".join(f"{r}\n" for r in rader)
+
+
+def notify_admin_ny_bokning(b, objekt):
     if not ADMIN_NOTIFY_EMAIL:
         print("[VARNING] ADMIN_NOTIFY_EMAIL är inte satt - ingen adminnotis skickad.")
-        return
-    subject = f"Ny bokning väntar på godkännande: {objekt_namn}"
+        return False
     body = (
-        f"En ny bokning har kommit in och väntar på ditt godkännande.\n\n"
-        f"Förening: {forening_namn}\n"
-        f"Objekt: {objekt_namn}\n"
-        f"Datum: {start_datum} till {slut_datum}\n"
-        f"Bokningsnummer: {booking_id}\n\n"
-        f"Logga in i adminpanelen för att godkänna eller neka bokningen."
+        "En ny bokning väntar på godkännande.\n\n"
+        f"Förening: {b.get('forening_namn')} ({b.get('forening_email')}"
+        f"{', ' + b['forening_telefonnr'] if b.get('forening_telefonnr') else ''})\n"
+        f"Vad: {_vad(b)}\n"
+        f"När: {_nar(b)}\n"
+        f"{_tillval_text(b, objekt)}"
+        f"{'Meddelande: ' + b['kommentar'] + chr(10) if b.get('kommentar') else ''}"
+        f"Bokningsnummer: {b['id']}\n\n"
+        "Godkänn eller neka på https://sdskanebutiken.se/admin/"
     )
-    send_email(ADMIN_NOTIFY_EMAIL, subject, body)
+    return send_email(ADMIN_NOTIFY_EMAIL, f"Ny bokning: {_vad(b)}", body)
 
 
-def notify_forening_mottagen(forening_email, objekt_namn, start_datum, slut_datum, booking_id):
-    subject = f"Vi har tagit emot er bokning: {objekt_namn}"
+def notify_admin_avbokad(b):
+    if not ADMIN_NOTIFY_EMAIL:
+        return False
     body = (
-        f"Tack! Vi har tagit emot er bokningsförfrågan. Den väntar nu på godkännande, "
-        f"och ni får ett nytt mejl när den har behandlats.\n\n"
-        f"Objekt: {objekt_namn}\n"
-        f"Datum: {start_datum} till {slut_datum}\n"
-        f"Bokningsnummer: {booking_id}\n\n"
-        f"För överenskommelse om hämtning/lämning, kontakta SD Skånebutiken på 0760047473."
+        f"{b.get('forening_namn')} har avbokat:\n\n"
+        f"Vad: {_vad(b)}\nNär: {_nar(b)}\nBokningsnummer: {b['id']}\n"
     )
-    send_email(forening_email, subject, body)
+    return send_email(ADMIN_NOTIFY_EMAIL, f"Avbokad: {_vad(b)}", body)
 
 
-def notify_forening_bekraftad(forening_email, objekt_namn, start_datum, slut_datum):
-    subject = f"Din bokning är bekräftad: {objekt_namn}"
+def notify_forening_mottagen(b, objekt):
     body = (
-        f"Din bokning har godkänts och är nu bekräftad.\n\n"
-        f"Objekt: {objekt_namn}\n"
-        f"Datum: {start_datum} till {slut_datum}\n\n"
-        f"Vid frågor, kontakta oss."
+        "Tack! Vi har tagit emot er bokningsförfrågan. Den väntar på godkännande, "
+        "och ni får ett nytt mejl när vi har gått igenom den.\n\n"
+        f"Vad: {_vad(b)}\n"
+        f"När: {_nar(b)}\n"
+        f"{_tillval_text(b, objekt)}"
+        f"Bokningsnummer: {b['id']}\n\n"
+        "Era bokningar finns på https://sdskanebutiken.se/boka/\n\n"
+        "Hälsningar\nSD Skånebutiken"
     )
-    send_email(forening_email, subject, body)
+    return send_email(b.get("forening_email"), f"Vi har tagit emot er bokning: {_vad(b)}", body)
 
 
-def notify_forening_nekad(forening_email, objekt_namn, start_datum, slut_datum, anledning=""):
-    subject = f"Din bokning kunde inte godkännas: {objekt_namn}"
+def notify_forening_bekraftad(b, objekt, inst):
+    adress = inst.get("adress") or "Ängdalavägen 11i, 281 33 Hässleholm"
+    kod = (inst.get("dorrkod") or "").strip()
+    tel = inst.get("telefon") or ""
+    if objekt.get("typ") == "bil":
+        hamtning = (
+            f"Bilen hämtas och lämnas på {adress}, på den tid ni har kommit överens om. "
+            "Det går bra även kväll och natt. Nycklarna hämtas i och hängs tillbaka i nyckelskåpet."
+        )
+        kodtext = f"Kod till dörren och nyckelskåpet: {kod}" if kod else ""
+    elif objekt.get("enhet") == "timme":
+        hamtning = f"Videohörnan finns i vår lokal på {adress}. Kom på er bokade tid."
+        if (b.get("tillval") or {}).get("hjalp"):
+            hamtning += " Ni har bett om hjälp, så någon från Skånebutiken möter er."
+        kodtext = f"Kod till dörren: {kod}" if kod else ""
+    else:
+        hamtning = f"Hämtas och lämnas på {adress}."
+        kodtext = f"Kod till dörren: {kod}" if kod else ""
     body = (
-        f"Tyvärr kunde följande bokning inte godkännas:\n\n"
-        f"Objekt: {objekt_namn}\n"
-        f"Datum: {start_datum} till {slut_datum}\n"
+        "Er bokning är godkänd.\n\n"
+        f"Vad: {_vad(b)}\n"
+        f"När: {_nar(b)}\n"
+        f"{_tillval_text(b, objekt)}"
+        f"Bokningsnummer: {b['id']}\n\n"
+        f"{hamtning}\n"
+        f"{kodtext + chr(10) if kodtext else ''}"
+        "Lämna tillbaka allt i samma skick och på samma plats.\n\n"
+        f"{'Frågor? Ring ' + tel + ' eller svara på det här mejlet.' if tel else 'Frågor? Svara på det här mejlet.'}\n\n"
+        "Hälsningar\nSD Skånebutiken"
     )
-    if anledning:
-        body += f"\nAnledning: {anledning}\n"
-    body += "\nKontakta oss om ni har frågor eller vill boka andra datum."
-    send_email(forening_email, subject, body)
+    return send_email(b.get("forening_email"), f"Bokningen är godkänd: {_vad(b)}", body)
+
+
+def notify_forening_nekad(b, anledning=""):
+    body = (
+        "Tyvärr kan vi inte godkänna den här bokningen:\n\n"
+        f"Vad: {_vad(b)}\nNär: {_nar(b)}\n"
+        f"{'Anledning: ' + anledning + chr(10) if anledning else ''}"
+        "\nVälkomna att boka en annan tid på https://sdskanebutiken.se/boka/\n\n"
+        "Hälsningar\nSD Skånebutiken"
+    )
+    return send_email(b.get("forening_email"), f"Bokningen kunde inte godkännas: {_vad(b)}", body)
