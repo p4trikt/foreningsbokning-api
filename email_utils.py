@@ -60,13 +60,68 @@ SSO_SECRET = os.environ.get("SSO_SECRET", "")
 MAIL_VIA_WP_URL = os.environ.get("MAIL_VIA_WP_URL", "https://sdskanebutiken.se/?rest_route=/skb/v1/mejl")
 REPLY_TO = os.environ.get("REPLY_TO", "skanebutiken@sd.se")
 
+# ---------------------------------------------------------------- HTML-mejl i hemsidans tema
+import html as _html
+import re as _re
 
-def _send_via_wordpress(to_email: str, subject: str, body: str) -> bool:
+_NAVY, _GULD, _GULD_LJUS, _KREM, _INK, _STEN = "#0E2045", "#E3A900", "#F5CB45", "#F6F3EA", "#1C1A14", "#726C59"
+_LOGGA = "https://sdskanebutiken.se/wp-content/themes/skanebutiken/assets/img/sd-skrift.png"
+
+
+def _lank(t):
+    t = _html.escape(t)
+    return _re.sub(r"(https?://[^\s<]+)", rf'<a href="\1" style="color:{_NAVY};font-weight:bold">\1</a>', t)
+
+
+def _html_fran_text(rubrik: str, body: str) -> str:
+    """Bygger ett mejl i hemsidans färger av den vanliga texten.
+    Rader som 'Vad: …' blir en tabell, 'Kod till dörren: …' lyfts fram."""
+    block = [b.strip("\n") for b in _re.split(r"\n\s*\n", body.strip()) if b.strip()]
+    delar = []
+    for i, b in enumerate(block):
+        rader = [r for r in b.split("\n") if r.strip()]
+        if i == len(block) - 1 and rader and rader[0].startswith("Hälsningar"):
+            delar.append(f'<p style="margin:24px 0 0;color:{_STEN};font-size:14px">Hälsningar<br><strong style="color:{_NAVY}">SD Skånebutiken</strong></p>')
+            continue
+        kod = [r for r in rader if r.startswith("Kod till dörren")]
+        andra = [r for r in rader if not r.startswith("Kod till dörren")]
+        nyckel = [r for r in andra if _re.match(r"^[^:\n]{2,28}: \S", r)]
+        if andra and len(nyckel) == len(andra):
+            tr = ""
+            for r in andra:
+                k, v = r.split(": ", 1)
+                tr += (f'<tr><td style="padding:9px 14px 9px 0;color:{_STEN};font-size:12px;font-weight:bold;text-transform:uppercase;'
+                       f'letter-spacing:.06em;vertical-align:top;white-space:nowrap;border-top:1px solid #e4dfd0">{_html.escape(k)}</td>'
+                       f'<td style="padding:9px 0;color:{_INK};font-size:15px;border-top:1px solid #e4dfd0">{_lank(v)}</td></tr>')
+            delar.append(f'<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:6px 0 16px">{tr}</table>')
+        elif andra:
+            delar.append(f'<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:{_INK}">{"<br>".join(_lank(r) for r in andra)}</p>')
+        for r in kod:
+            k, v = r.split(": ", 1) if ": " in r else (r, "")
+            delar.append(f'<div style="margin:6px 0 18px;padding:16px 18px;background:{_NAVY};border-top:4px solid {_GULD};border-radius:8px">'
+                         f'<div style="color:{_GULD_LJUS};font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:.06em">{_html.escape(k)}</div>'
+                         f'<div style="color:{_KREM};font-size:28px;font-weight:bold;letter-spacing:.12em;margin-top:4px">{_html.escape(v)}</div></div>')
+    inre = "".join(delar)
+    return (
+        '<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
+        f'<body style="margin:0;padding:0;background:{_KREM};font-family:Arial,Helvetica,sans-serif">'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{_KREM}"><tr><td align="center" style="padding:24px 12px">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:10px;overflow:hidden">'
+        f'<tr><td style="background:{_NAVY};padding:20px 26px;border-bottom:4px solid {_GULD}">'
+        f'<img src="{_LOGGA}" alt="Sverigedemokraterna" height="26" style="height:26px;vertical-align:middle;border:0">'
+        f'<span style="color:{_KREM};font-size:20px;font-weight:bold;vertical-align:middle;margin-left:10px"><span style="color:{_GULD_LJUS}">Skåne</span>butiken</span></td></tr>'
+        f'<tr><td style="padding:26px 26px 28px"><h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:{_NAVY}">{_html.escape(rubrik)}</h1>{inre}</td></tr>'
+        f'<tr><td style="background:{_KREM};padding:14px 26px;color:{_STEN};font-size:12px">SD Skånebutiken &middot; Ängdalavägen 11i, 281 33 Hässleholm &middot; skanebutiken@sd.se</td></tr>'
+        '</table></td></tr></table></body></html>'
+    )
+
+
+def _send_via_wordpress(to_email: str, subject: str, body: str, html: str = "") -> bool:
     import hashlib
     import hmac
     import time
     payload = json.dumps({"to": to_email, "subject": subject, "body": body,
-                          "reply_to": REPLY_TO, "ts": int(time.time())}, ensure_ascii=False).encode("utf-8")
+                          "reply_to": REPLY_TO, "html": html, "ts": int(time.time())}, ensure_ascii=False).encode("utf-8")
     sig = hmac.new(SSO_SECRET.encode("utf-8"), payload, hashlib.sha256).hexdigest()
     req = urllib.request.Request(
         MAIL_VIA_WP_URL, data=payload, method="POST",
@@ -84,14 +139,19 @@ def _send_via_wordpress(to_email: str, subject: str, body: str) -> bool:
     return False
 
 
-def send_email(to_email: str, subject: str, body: str) -> bool:
+def send_email(to_email: str, subject: str, body: str, rubrik: str = "") -> bool:
     """Skickar ett textmejl. Returnerar True om det skickades (eller
     loggades, i icke-konfigurerat läge), False om ett fel uppstod."""
     if not to_email:
         return False
 
     if SSO_SECRET and MAIL_VIA_WP_URL:
-        if _send_via_wordpress(to_email, subject, body):
+        try:
+            html = _html_fran_text(rubrik or subject, body)
+        except Exception as e:  # noqa: BLE001
+            print(f"[E-POST] Kunde inte bygga HTML: {e}")
+            html = ""
+        if _send_via_wordpress(to_email, subject, body, html):
             return True
         if not (BREVO_API_KEY or _is_configured()):
             return False
@@ -151,7 +211,12 @@ def _nar(b):
     else:
         text = f"{_datum(b['start_datum'])} till {_datum(b['slut_datum'])}"
     if b.get("start_tid") or b.get("slut_tid"):
-        text += f" (hämtas ca {b.get('start_tid') or '–'}, lämnas ca {b.get('slut_tid') or '–'})"
+        delar = []
+        if b.get("start_tid"):
+            delar.append(f"hämtas ca {b['start_tid']}")
+        if b.get("slut_tid"):
+            delar.append(f"lämnas ca {b['slut_tid']}")
+        text += f" ({', '.join(delar)})"
     return text
 
 
