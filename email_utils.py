@@ -54,11 +54,47 @@ def _send_via_brevo(to_email: str, subject: str, body: str) -> bool:
         return False
 
 
+# Mejlen skickas helst via hemsidan (WordPress + WP Mail SMTP), samma väg som
+# orderbekräftelserna. Anropet signeras med den delade nyckeln SSO_SECRET.
+SSO_SECRET = os.environ.get("SSO_SECRET", "")
+MAIL_VIA_WP_URL = os.environ.get("MAIL_VIA_WP_URL", "https://sdskanebutiken.se/?rest_route=/skb/v1/mejl")
+REPLY_TO = os.environ.get("REPLY_TO", "skanebutiken@sd.se")
+
+
+def _send_via_wordpress(to_email: str, subject: str, body: str) -> bool:
+    import hashlib
+    import hmac
+    import time
+    payload = json.dumps({"to": to_email, "subject": subject, "body": body,
+                          "reply_to": REPLY_TO, "ts": int(time.time())}, ensure_ascii=False).encode("utf-8")
+    sig = hmac.new(SSO_SECRET.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    req = urllib.request.Request(
+        MAIL_VIA_WP_URL, data=payload, method="POST",
+        headers={"Content-Type": "application/json", "X-SKB-Signatur": sig, "User-Agent": "Skanebutiken-bokning/2"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            svar = json.loads(resp.read().decode("utf-8") or "{}")
+            if svar.get("ok"):
+                print(f"[E-POST] Skickat via hemsidan till {to_email}: {subject}")
+                return True
+            print(f"[E-POST-FEL] Hemsidan kunde inte skicka till {to_email}: {svar}")
+    except Exception as e:  # noqa: BLE001
+        print(f"[E-POST-FEL] Kunde inte nå hemsidan för mejl till {to_email}: {e}")
+    return False
+
+
 def send_email(to_email: str, subject: str, body: str) -> bool:
     """Skickar ett textmejl. Returnerar True om det skickades (eller
     loggades, i icke-konfigurerat läge), False om ett fel uppstod."""
     if not to_email:
         return False
+
+    if SSO_SECRET and MAIL_VIA_WP_URL:
+        if _send_via_wordpress(to_email, subject, body):
+            return True
+        if not (BREVO_API_KEY or _is_configured()):
+            return False
 
     if BREVO_API_KEY and FROM_EMAIL:
         return _send_via_brevo(to_email, subject, body)
