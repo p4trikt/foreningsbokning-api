@@ -130,7 +130,7 @@ ALTER TABLE {DB_SCHEMA}.bokningar ADD COLUMN IF NOT EXISTS tillval TEXT NOT NULL
 CREATE INDEX IF NOT EXISTS bokningar_objekt_datum ON {DB_SCHEMA}.bokningar (objekt_id, start_datum, slut_datum);
 """
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 
 _TEXT_BIL = ("Hämtas och lämnas på Ängdalavägen 11i i Hässleholm, när det passar er, "
              "även kväll och natt. Nycklarna hämtas i och hängs tillbaka i nyckelskåpet. "
@@ -283,6 +283,13 @@ def init_db():
         if version < "4":
             # Beachvolleybollar och Beachfotbollsmål tas bort från utlåningen (beslut 2026-11-30).
             conn.execute("UPDATE objekt SET aktiv = 0 WHERE typ IN ('beachvolley', 'beachmal')")
+        if version < "5":
+            # Solstolar, Cornhole, Beachvolleybollar och Beachfotbollsmål tas bort helt (beslut 2026-12-01).
+            # Har något av dem bokningar behålls det dolt, så att historiken finns kvar.
+            conn.execute(
+                "DELETE FROM objekt WHERE typ IN ('solstolar', 'cornhole', 'beachvolley', 'beachmal') "
+                "AND NOT EXISTS (SELECT 1 FROM bokningar b WHERE b.objekt_id = objekt.id)"
+            )
         if version < SCHEMA_VERSION:
             conn.execute(
                 "INSERT INTO meta (nyckel, varde) VALUES ('schema_version', ?) "
